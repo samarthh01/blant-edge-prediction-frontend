@@ -15,8 +15,6 @@ WORKDIR /blant/libwayne
 RUN rm -rf gawk-trees && git clone https://github.com/alegottu/gawk-trees.git gawk-trees && git -C gawk-trees checkout 70243fc04ac40c4bc8dea732769a03ab32585eb1
 WORKDIR /blant
 
-# Patch AVL tree assertion bug triggered by high-degree nodes
-RUN sed -i 's/assert(d==1);/if(d!=1) return;/' /blant/libwayne/src/avltree.c
 
 ARG NO7=1
 ARG NO8=1
