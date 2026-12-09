@@ -1,0 +1,30 @@
+# Single-image build for hosting: builds BLANT, then adds the API.
+FROM ubuntu:22.04
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update && apt-get install -y \
+    build-essential gcc g++ make git gawk bc python3 python3-pip \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN git clone https://github.com/waynebhayes/BLANT.git /blant && git -C /blant checkout 8576d2bbb17cbc7d4d871c4776e4ab00ae0ab114
+WORKDIR /blant
+RUN git submodule update --init libwayne
+WORKDIR /blant/libwayne
+RUN rm -rf gawk-trees && git clone https://github.com/alegottu/gawk-trees.git gawk-trees && git -C gawk-trees checkout 70243fc04ac40c4bc8dea732769a03ab32585eb1
+WORKDIR /blant
+
+ARG NO7=1
+ARG NO8=1
+RUN (cd libwayne && make)
+RUN PAUSE=0 NO7=${NO7} NO8=${NO8} make canon_maps || PAUSE=0 NO7=${NO7} NO8=${NO8} make canon_maps
+RUN make blant
+RUN test -x /blant/blant
+
+WORKDIR /app
+COPY requirements.txt .
+RUN pip3 install --no-cache-dir -r requirements.txt
+COPY app/ .
+ENV BLANT_DIR=/blant
+EXPOSE 8000
+ENTRYPOINT []
+CMD ["sh", "-c", "uvicorn main:app --host 0.0.0.0 --port ${PORT:-8000}"]
