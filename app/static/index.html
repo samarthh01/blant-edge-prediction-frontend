@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BLANT edge prediction</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root{--paper:#eef1ee;--panel:#fbfcfa;--ink:#13262b;--muted:#5b6b6e;--line:#cfd8d4;--edge:#7f9aa0;--node:#1f5560;--pred:#d89200;--bad:#a3322b}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{font-family:"Schibsted Grotesk",system-ui,sans-serif;background:var(--paper);color:var(--ink);display:grid;grid-template-columns:minmax(300px,380px) 1fr;grid-template-rows:100vh}
+aside{padding:28px 24px;overflow-y:auto;border-right:1px solid var(--line);background:var(--panel)}
+h1{font-size:1.45rem;line-height:1.2;margin:0 0 6px;font-weight:700}
+p.lede{margin:0 0 22px;color:var(--muted);max-width:34ch;line-height:1.45}
+label{display:block;font-weight:500;margin:16px 0 6px}
+textarea,select,input[type=number],input[type=text]{width:100%;font:inherit;padding:9px 10px;border:1px solid var(--line);border-radius:4px;background:#fff;color:var(--ink)}
+textarea{height:150px;resize:vertical;font-size:.9rem}
+.chk{display:flex;gap:8px;align-items:center;font-weight:400;margin:14px 0 0}
+.row{display:flex;gap:10px}.row>*{flex:1}
+.actions{display:flex;gap:8px;margin-top:20px;flex-wrap:wrap}
+button{font:inherit;font-weight:500;padding:10px 14px;border-radius:4px;cursor:pointer;border:1px solid var(--node);background:var(--node);color:#fff}
+button.alt{background:transparent;color:var(--node)}
+button:focus-visible,textarea:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--pred);outline-offset:1px}
+button:disabled{opacity:.5;cursor:wait}
+.msg{margin-top:14px;font-size:.92rem;min-height:1.2em}.msg.err{color:var(--bad)}
+table{width:100%;border-collapse:collapse;margin-top:14px;font-size:.92rem}
+th,td{text-align:left;padding:6px 4px;border-bottom:1px solid var(--line)}
+td.n{text-align:right;font-variant-numeric:tabular-nums}
+h2{font-size:1rem;margin:24px 0 0}
+main{position:relative;min-width:0}
+#cy{position:absolute;inset:0}
+.legend{position:absolute;left:18px;bottom:16px;background:var(--panel);border:1px solid var(--line);padding:8px 12px;border-radius:4px;font-size:.88rem;display:flex;gap:18px}
+.legend i{display:inline-block;width:22px;height:0;border-top:2px solid var(--edge);vertical-align:middle;margin-right:6px}
+.legend i.p{border-top:3px dashed var(--pred)}
+.empty{position:absolute;inset:0;display:grid;place-items:center;color:var(--muted);text-align:center;padding:30px}
+pre{white-space:pre-wrap;font-size:.8rem;background:#fff;border:1px solid var(--line);padding:8px;border-radius:4px;max-height:200px;overflow:auto}
+@media(max-width:760px){body{grid-template-columns:1fr;grid-template-rows:auto 70vh;height:auto}aside{border-right:0;border-bottom:1px solid var(--line)}}
+</style>
+</head>
+<body>
+<aside>
+  <h1>Predict missing edges</h1>
+  <p class="lede">Paste or load a network, pick a scoring method, and see which links are most likely missing.</p>
+
+  <label for="file">Edge list file</label>
+  <input id="file" type="file" accept=".el,.sif,.txt,.tsv,.csv">
+  <label for="edges">or paste edges (one pair per line)</label>
+  <textarea id="edges" spellcheck="false">a b
+a c
+b c
+c d
+d e
+d f
+e f
+b d
+f g
+g h
+f h</textarea>
+  <div class="row" style="margin-top:8px">
+    <input id="u" type="text" placeholder="node A" aria-label="Node A">
+    <input id="v" type="text" placeholder="node B" aria-label="Node B">
+    <button id="add" class="alt" type="button">Add edge</button>
+  </div>
+  <div class="actions" style="margin-top:8px">
+    <button id="show" class="alt" type="button">Show network</button>
+    <button id="dl" class="alt" type="button">Download .el</button>
+  </div>
+
+  <div class="row">
+    <div><label for="method">Method</label>
+      <select id="method">
+        <option value="blant_l3">BLANT predictor (graphlet L3, k=4)</option>
+        <option value="graphlet_l3">Graphlet paths (length 3, Python)</option>
+        <option value="adamic_adar">Adamic-Adar</option>
+        <option value="jaccard">Jaccard</option>
+        <option value="common_neighbors">Common neighbors</option>
+      </select></div>
+    <div><label for="top">Show top</label><input id="top" type="number" value="10" min="1" max="200"></div>
+  </div>
+
+  <label class="chk" for="nbrs"><input type="checkbox" id="nbrs"> Show shared neighbors (large networks)</label>
+
+  <div class="actions">
+    <button id="run">Predict edges</button>
+    <button id="eval" class="alt">Compare methods</button>
+    <button id="blant" class="alt">Run BLANT (k=4)</button>
+  </div>
+  <div id="msg" class="msg" role="status"></div>
+  <div id="out"></div>
+</aside>
+<main>
+  <div id="cy"></div>
+  <div class="empty" id="empty">Predicted edges will appear here.</div>
+  <div class="legend"><span><i></i>Existing edge</span><span><i class="p"></i>Predicted edge</span></div>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/cytoscape/3.30.2/cytoscape.min.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+let cy, lastData;
+const setMsg = (t, err) => { $("msg").textContent = t; $("msg").className = "msg" + (err ? " err" : ""); };
+
+async function post(path, body) {
+  const r = await fetch(path, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+  const data = await r.json();
+  if (!r.ok) throw new Error(data.detail || "Request failed");
+  return data;
+}
+async function busy(btn, label, fn) {
+  btn.disabled = true; setMsg(label);
+  try { await fn(); } catch (e) { setMsg(e.message, true); }
+  btn.disabled = false;
+}
+$("file").addEventListener("change", async e => {
+  const f = e.target.files[0]; if (f) { $("edges").value = norm(await f.text(), f.name); setMsg("Loaded " + f.name); }
+});
+
+// Cytoscape-friendly import: .sif ("a interaction b c"), csv/tsv/el ("a,b" or "a b [weight]")
+const norm = (text, name = "") => text.split(/\r?\n/).map(l => {
+  l = l.trim(); if (!l || l.startsWith("#")) return "";
+  const p = l.split(/[\s,;]+/);
+  if (/\.sif$/i.test(name)) return p.length >= 3 ? p.slice(2).map(t => p[0] + " " + t).join("\n") : "";
+  return p.length >= 2 ? p[0] + " " + p[1] : "";
+}).filter(Boolean).join("\n");
+const save = (name, text, type = "text/plain") => {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([text], {type})); a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+const esc = t => String(t).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+function draw(data) {
+  lastData = data;
+  const showN = $("nbrs").checked;
+  $("empty").style.display = "none";
+  const big = data.predictions.length > 0 && data.nodes.length > 150;
+  const ends = new Set();
+  data.predictions.forEach(p => { ends.add(p.source); ends.add(p.target); });
+
+  // Small network: show everything. Big network: predicted endpoints plus
+  // the few neighbors that link two or more of them.
+  let keep = new Set(data.nodes);
+  if (big) {
+    const touches = new Map(); // neighbor -> number of predicted endpoints it connects to
+    data.edges.forEach(([s, t]) => {
+      if (ends.has(s) && !ends.has(t)) touches.set(t, (touches.get(t) || 0) + 1);
+      if (ends.has(t) && !ends.has(s)) touches.set(s, (touches.get(s) || 0) + 1);
+    });
+    const MAX_NEIGHBORS = 40;
+    const nbrs = !showN ? [] : [...touches.entries()].filter(e => e[1] >= 2)
+      .sort((a, b) => b[1] - a[1]).slice(0, MAX_NEIGHBORS).map(e => e[0]);
+    keep = new Set([...ends, ...nbrs]);
+  }
+
+  const els = [];
+  keep.forEach(n => els.push({data: {id: n}, classes: ends.has(n) ? "end" : ""}));
+  data.edges.forEach(([s, t]) => {
+    if (!keep.has(s) || !keep.has(t)) return;
+    if (big && !showN) return; // predicted-only view: the orange edges are the point
+    if (big && !ends.has(s) && !ends.has(t)) return; // with neighbors: only edges touching a predicted endpoint
+    els.push({data: {source: s, target: t}, classes: "known"});
+  });
+  data.predictions.forEach(p =>
+    els.push({data: {source: p.source, target: p.target}, classes: "pred"}));
+
+  let layout = {name: "cose", animate: false, padding: 40,
+    nodeRepulsion: () => 40000, idealEdgeLength: () => 110};
+  if (big && !showN) {
+    // Predicted-only view: endpoints on a ring, ordered so linked pairs sit side by side.
+    const adj = new Map();
+    ends.forEach(n => adj.set(n, []));
+    data.predictions.forEach(p => { adj.get(p.source).push(p.target); adj.get(p.target).push(p.source); });
+    const order = [], seen = new Set();
+    const visit = n => { if (seen.has(n)) return; seen.add(n); order.push(n); adj.get(n).forEach(visit); };
+    ends.forEach(visit);
+    const R = Math.max(160, order.length * 9), pos = {};
+    order.forEach((n, i) => {
+      const a = 2 * Math.PI * i / order.length - Math.PI / 2;
+      pos[n] = {x: R * Math.cos(a), y: R * Math.sin(a)};
+    });
+    layout = {name: "preset", positions: n => pos[n.id()], fit: true, padding: 70, animate: false};
+  }
+
+  if (cy) cy.destroy();
+  cy = cytoscape({container: $("cy"), elements: els,
+    minZoom: 0.1, maxZoom: 1.5,
+    layout,
+    style: [
+      {selector: "node", style: {"background-color": "#1f5560", width: 12, height: 12,
+        label: !big && keep.size <= 60 ? "data(id)" : "", "font-size": 11, color: "#13262b", "text-margin-y": -4}},
+      {selector: "node.end", style: {"background-color": "#13262b", width: 14, height: 14,
+        label: "data(id)", "font-size": 9, "font-weight": 700,
+        "text-background-color": "#fbfcfa", "text-background-opacity": .8, "text-background-padding": 1}},
+      {selector: ".known", style: {width: 1, "line-color": "#c4cfd1", opacity: .5, "z-index": 1}},
+      {selector: ".pred", style: {width: 2.5, "line-color": "#d89200", "line-style": "dashed", "z-index": 99}}]});
+
+  return {shown: keep.size, total: data.nodes.length, big};
+}
+$("run").onclick = () => busy($("run"), "Scoring…", async () => {
+  const d = await post("/api/predict", {edgelist: $("edges").value, method: $("method").value, top: +$("top").value});
+  const info = draw(d);
+  setMsg(info.big
+    ? `Showing the ${d.predictions.length} predicted pairs (${info.shown} of ${info.total} nodes).` + ($("nbrs").checked ? "" : " Tick \"Show shared neighbors\" to add the nodes that link them.")
+    : `${d.nodes.length} nodes, ${d.edges.length} edges.`);
+  $("out").innerHTML = "<h2>Top predictions</h2><table><tr><th>Pair</th><th class='n'>Score</th></tr>" +
+    d.predictions.map(p => `<tr><td>${esc(p.source)} – ${esc(p.target)}</td><td class="n">${p.score}</td></tr>`).join("") + "</table><button id='dlp' class='alt' type='button' style='margin-top:12px'>Download predicted edges (.csv)</button>";
+  $("dlp").onclick = () => save("predicted_edges.csv",
+    "source,target,score\n" + d.predictions.map(p => `${p.source},${p.target},${p.score}`).join("\n") + "\n", "text/csv");
+});
+$("add").onclick = () => {
+  const u = $("u").value.trim(), v = $("v").value.trim();
+  if (!u || !v || u === v || /\s/.test(u + v)) return setMsg("Enter two different node names without spaces.", true);
+  const t = $("edges").value.replace(/\s+$/, "");
+  $("edges").value = (t ? t + "\n" : "") + u + " " + v;
+  $("u").value = $("v").value = ""; $("u").focus(); setMsg(`Added ${u} – ${v}.`);
+};
+$("show").onclick = () => {
+  const rows = $("edges").value.split(/\n/).map(l => l.trim().split(/\s+/))
+    .filter(p => p.length >= 2 && !p[0].startsWith("#") && p[0] !== p[1]);
+  const nodes = [...new Set(rows.flatMap(p => [p[0], p[1]]))];
+  if (!rows.length) return setMsg("No edges yet. Add some above.", true);
+  if (nodes.length > 400) return setMsg(`${nodes.length} nodes is too many to draw. Run Predict edges to see the top pairs.`, true);
+  draw({nodes, edges: rows.map(p => [p[0], p[1]]), predictions: []});
+  setMsg(`${nodes.length} nodes, ${rows.length} edges.`);
+};
+$("dl").onclick = () => save("network.el", $("edges").value.trim() + "\n");
+$("nbrs").onchange = () => { if (lastData) draw(lastData); };
+$("eval").onclick = () => busy($("eval"), "Hiding 10% of edges and re-scoring (large networks take about 30 s)…", async () => {
+  const d = await post("/api/evaluate", {edgelist: $("edges").value});
+  setMsg(`Hid ${d.hidden_edges} edges. Higher is better for both columns.`);
+  $("out").innerHTML = `<h2>Hidden-edge recovery</h2><table><tr><th>Method</th><th class="n">AUC</th><th class="n">Hits in top ${d.top_n}</th></tr>` +
+    Object.entries(d.auc).sort((a, b) => b[1] - a[1]).map(([m, v]) => `<tr><td>${esc(m)}</td><td class="n">${v.toFixed(3)}</td><td class="n">${d.hits_at_n[m]}</td></tr>`).join("") + "</table>";
+});
+$("blant").onclick = () => busy($("blant"), "Running BLANT…", async () => {
+  const d = await post("/api/blant", {edgelist: $("edges").value, k: 4, n: 100000, mode: "f"});
+  setMsg(`${d.lines} lines of output.`);
+  $("out").innerHTML = "<h2>Graphlet frequencies</h2><pre></pre>";
+  $("out").querySelector("pre").textContent = d.output;
+});
+</script>
+</body>
+</html>
